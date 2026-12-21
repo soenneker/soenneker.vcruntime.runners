@@ -1,0 +1,33 @@
+using System;
+using System.IO;
+using System.Net.Http;
+using System.Threading.Tasks;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
+using Soenneker.Vcruntime.Runners.Utils;
+
+namespace Soenneker.Vcruntime.Runners.Tests;
+
+public sealed class CatalogSelectionTests
+{
+    [Test]
+    public async Task SelectsNewestRuntimeAndKeepsFirstEqualVersion()
+    {
+        using var config = new ConfigurationManager();
+        config["Runner:ChannelUrl"] = "https://example.invalid/channel";
+        using var client = new HttpClient(new CatalogHandler());
+        var runner = new FileOperationsUtil(client, config, NullLogger<FileOperationsUtil>.Instance);
+        DirectoryInfo output = Directory.CreateTempSubdirectory("crt-selection-");
+        try
+        {
+            await runner.Process(output.FullName);
+            string runtime = Path.Combine(output.FullName, "win-x64", "vcruntime");
+            await Assert.That(File.ReadAllText(Path.Combine(runtime, "SOURCE.txt"))).Contains("Version: 14.10");
+            await Assert.That(File.ReadAllText(Path.Combine(runtime, "vcruntime140.dll"))).IsEqualTo("fixture");
+        }
+        finally
+        {
+            output.Delete(true);
+        }
+    }
+}

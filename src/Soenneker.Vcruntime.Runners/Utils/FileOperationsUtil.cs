@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -25,11 +26,7 @@ public sealed class FileOperationsUtil(HttpClient client, IConfiguration configu
             .GetProperty("payloads")[0];
         using JsonDocument catalog = JsonDocument.Parse(await client.GetStringAsync(
             catalogPayload.GetProperty("url").GetString()!, cancellationToken));
-        JsonElement package = catalog.RootElement.GetProperty("packages").EnumerateArray()
-            .Where(item => Regex.IsMatch(item.GetProperty("id").GetString()!,
-                @"^Microsoft\.VC\.[0-9.]+\.CRT\.Redist\.X64\.base$", RegexOptions.IgnoreCase))
-            .OrderByDescending(item => Version.Parse(item.GetProperty("version").GetString()!))
-            .FirstOrDefault();
+        JsonElement package = SelectPackage(catalog.RootElement);
         if (package.ValueKind == JsonValueKind.Undefined)
             throw new InvalidDataException("The Microsoft catalog contains no Windows x64 CRT redistributable.");
 
@@ -65,6 +62,39 @@ public sealed class FileOperationsUtil(HttpClient client, IConfiguration configu
             $"Version: {version}\nChannel: {channelUrl}\nPackage: {package.GetProperty("id").GetString()}\n" +
             $"Source: {payload.GetProperty("url").GetString()}\nSHA256: {payload.GetProperty("sha256").GetString()}\n", cancellationToken);
         logger.LogInformation("Prepared {Count} Windows x64 CRT libraries, version {Version}, in {Destination}", entries.Length, version, destination);
+    }
+
+    private static JsonElement SelectPackage(JsonElement catalog)
+    {
+        JsonElement latest = default;
+        Version? latestVersion = null;
+        var pattern = new Regex(@"^Microsoft\.VC\.[0-9.]+\.CRT\.Redist\.X64\.base$", RegexOptions.IgnoreCase);
+        Span<char> buffer = stackalloc char[256];
+
+        foreach (JsonElement item in catalog.GetProperty("packages"u8).EnumerateArray())
+        {
+            JsonElement id = item.GetProperty("id"u8);
+            ReadOnlySpan<byte> raw = JsonMarshal.GetRawUtf8Value(id);
+            if (id.ValueKind == JsonValueKind.String && raw.Length <= buffer.Length)
+            {
+                var reader = new Utf8JsonReader(raw);
+                reader.Read();
+                int length = reader.CopyString(buffer);
+                if (!pattern.IsMatch(buffer[..length]))
+                    continue;
+            }
+            else if (!pattern.IsMatch(id.GetString()!))
+                continue;
+
+            Version version = Version.Parse(item.GetProperty("version"u8).GetString()!);
+            if (latestVersion is null || version > latestVersion)
+            {
+                latestVersion = version;
+                latest = item;
+            }
+        }
+
+        return latest;
     }
 
     private async Task<byte[]> Download(JsonElement payload, CancellationToken cancellationToken)

@@ -22,14 +22,15 @@ public sealed class ConsoleHostedService(IFileOperationsUtil files, IRunnersMana
             string? output = configuration["Runner:OutputDirectory"];
             if (!string.IsNullOrWhiteSpace(output))
             {
+                string outputDirectory = Path.GetFullPath(output);
                 foreach (string file in Directory.EnumerateFiles(stage, "*", SearchOption.AllDirectories))
                 {
                     stoppingToken.ThrowIfCancellationRequested();
-                    string destination = Path.Combine(Path.GetFullPath(output), Path.GetRelativePath(stage, file));
+                    string destination = Path.Combine(outputDirectory, Path.GetRelativePath(stage, file));
                     Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
                     File.Copy(file, destination, overwrite: true);
                 }
-                logger.LogInformation("Saved the Windows x64 runtime to {OutputDirectory}", Path.GetFullPath(output));
+                logger.LogInformation("Saved the Windows x64 runtime to {OutputDirectory}", outputDirectory);
             }
             else
             {
