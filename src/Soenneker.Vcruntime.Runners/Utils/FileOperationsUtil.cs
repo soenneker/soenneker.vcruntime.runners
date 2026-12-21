@@ -75,6 +75,10 @@ public sealed class FileOperationsUtil(HttpClient client, IConfiguration configu
         {
             JsonElement id = item.GetProperty("id"u8);
             ReadOnlySpan<byte> raw = JsonMarshal.GetRawUtf8Value(id);
+            // The shortest possible match includes one version digit and both JSON quotes.
+            if (id.ValueKind == JsonValueKind.String && raw.Length < "Microsoft.VC.0.CRT.Redist.X64.base"u8.Length + 2)
+                continue;
+
             if (id.ValueKind == JsonValueKind.String && raw.Length <= buffer.Length)
             {
                 var reader = new Utf8JsonReader(raw);
