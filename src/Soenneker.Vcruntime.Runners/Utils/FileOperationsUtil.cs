@@ -1,11 +1,14 @@
 using System;
+using System.Buffers;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Net.Http;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
+using System.Text.Unicode;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -20,13 +23,15 @@ public sealed class FileOperationsUtil(HttpClient client, IConfiguration configu
     public async ValueTask Process(string outputDirectory, CancellationToken cancellationToken = default)
     {
         string channelUrl = configuration["Runner:ChannelUrl"] ?? "https://aka.ms/vs/17/release/channel";
-        using JsonDocument channel = JsonDocument.Parse(await client.GetStringAsync(channelUrl, cancellationToken));
-        JsonElement catalogPayload = channel.RootElement.GetProperty("channelItems").EnumerateArray()
-            .Single(item => item.GetProperty("id").GetString() == "Microsoft.VisualStudio.Manifests.VisualStudio")
-            .GetProperty("payloads")[0];
-        using JsonDocument catalog = JsonDocument.Parse(await client.GetStringAsync(
-            catalogPayload.GetProperty("url").GetString()!, cancellationToken));
-        JsonElement package = SelectPackage(catalog.RootElement);
+        string catalogUrl;
+        using (JsonDocument channel = JsonDocument.Parse(await client.GetStringAsync(channelUrl, cancellationToken)))
+        {
+            catalogUrl = channel.RootElement.GetProperty("channelItems"u8).EnumerateArray()
+                .Single(item => item.GetProperty("id"u8).ValueEquals("Microsoft.VisualStudio.Manifests.VisualStudio"u8))
+                .GetProperty("payloads"u8)[0].GetProperty("url"u8).GetString()!;
+        }
+
+        JsonElement package = await ReadPackage(catalogUrl, cancellationToken);
         if (package.ValueKind == JsonValueKind.Undefined)
             throw new InvalidDataException("The Microsoft catalog contains no Windows x64 CRT redistributable.");
 
@@ -64,6 +69,43 @@ public sealed class FileOperationsUtil(HttpClient client, IConfiguration configu
         logger.LogInformation("Prepared {Count} Windows x64 CRT libraries, version {Version}, in {Destination}", entries.Length, version, destination);
     }
 
+    private async Task<JsonElement> ReadPackage(string url, CancellationToken cancellationToken)
+    {
+        using HttpResponseMessage response = await client.GetAsync(url, cancellationToken);
+        response.EnsureSuccessStatusCode();
+
+        HttpContent content = response.Content;
+        string? charset = content.Headers.ContentType?.CharSet;
+        if ((string.IsNullOrEmpty(charset) || charset.Equals("utf-8", StringComparison.OrdinalIgnoreCase)) &&
+            content.Headers.ContentLength is > 0 and <= int.MaxValue and var length)
+        {
+            // GetAsync has buffered the body. Keep only the selected package alive during the archive download.
+            Stream stream = await content.ReadAsStreamAsync(cancellationToken);
+            if (stream.CanSeek && stream.Length == length && stream.Position == 0)
+            {
+                byte[] rented = ArrayPool<byte>.Shared.Rent((int)length);
+                try
+                {
+                    Memory<byte> bytes = rented.AsMemory(0, (int)length);
+                    await stream.ReadExactlyAsync(bytes, cancellationToken);
+                    if (Utf8.IsValid(bytes.Span))
+                    {
+                        int start = bytes.Span.StartsWith(Encoding.UTF8.Preamble) ? Encoding.UTF8.Preamble.Length : 0;
+                        using JsonDocument document = JsonDocument.Parse(bytes[start..]);
+                        return SelectPackage(document.RootElement);
+                    }
+                }
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(rented);
+                }
+            }
+        }
+
+        using JsonDocument fallback = JsonDocument.Parse(await content.ReadAsStringAsync(cancellationToken));
+        return SelectPackage(fallback.RootElement);
+    }
+
     private static JsonElement SelectPackage(JsonElement catalog)
     {
         JsonElement latest = default;
@@ -98,7 +140,7 @@ public sealed class FileOperationsUtil(HttpClient client, IConfiguration configu
             }
         }
 
-        return latest;
+        return latest.ValueKind == JsonValueKind.Undefined ? default : latest.Clone();
     }
 
     private async Task<byte[]> Download(JsonElement payload, CancellationToken cancellationToken)

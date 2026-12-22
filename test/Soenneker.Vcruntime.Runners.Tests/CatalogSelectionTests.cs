@@ -11,11 +11,13 @@ namespace Soenneker.Vcruntime.Runners.Tests;
 public sealed class CatalogSelectionTests
 {
     [Test]
-    public async Task SelectsNewestRuntimeAndKeepsFirstEqualVersion()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task SelectsNewestRuntimeAndKeepsFirstEqualVersion(bool unicode)
     {
         using var config = new ConfigurationManager();
         config["Runner:ChannelUrl"] = "https://example.invalid/channel";
-        using var client = new HttpClient(new CatalogHandler());
+        using var client = new HttpClient(new CatalogHandler(unicode));
         var runner = new FileOperationsUtil(client, config, NullLogger<FileOperationsUtil>.Instance);
         DirectoryInfo output = Directory.CreateTempSubdirectory("crt-selection-");
         try
