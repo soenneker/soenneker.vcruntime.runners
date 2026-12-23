@@ -1,3 +1,5 @@
+using Soenneker.Utils.File;
+using Soenneker.Utils.MemoryStream;
 using System;
 using System.IO;
 using System.Net.Http;
@@ -18,7 +20,8 @@ public sealed class CatalogSelectionTests
         using var config = new ConfigurationManager();
         config["Runner:ChannelUrl"] = "https://example.invalid/channel";
         using var client = new HttpClient(new CatalogHandler(unicode));
-        var runner = new FileOperationsUtil(client, config, NullLogger<FileOperationsUtil>.Instance);
+        var fileUtil = new FileUtil(NullLogger<FileUtil>.Instance, new MemoryStreamUtil());
+        var runner = new FileOperationsUtil(client, config, NullLogger<FileOperationsUtil>.Instance, fileUtil);
         DirectoryInfo output = Directory.CreateTempSubdirectory("crt-selection-");
         try
         {

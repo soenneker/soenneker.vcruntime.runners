@@ -1,3 +1,4 @@
+using Soenneker.Utils.File.Abstract;
 using System;
 using System.Buffers;
 using System.IO;
@@ -18,7 +19,8 @@ using Soenneker.Vcruntime.Runners.Utils.Abstract;
 
 namespace Soenneker.Vcruntime.Runners.Utils;
 
-public sealed class FileOperationsUtil(HttpClient client, IConfiguration configuration, ILogger<FileOperationsUtil> logger) : IFileOperationsUtil
+public sealed class FileOperationsUtil(HttpClient client, IConfiguration configuration, ILogger<FileOperationsUtil> logger,
+    IFileUtil fileUtil) : IFileOperationsUtil
 {
     public async ValueTask Process(string outputDirectory, CancellationToken cancellationToken = default)
     {
@@ -40,7 +42,7 @@ public sealed class FileOperationsUtil(HttpClient client, IConfiguration configu
             .Single(item => item.GetProperty("fileName").GetString()!.EndsWith(".vsix", StringComparison.OrdinalIgnoreCase));
         byte[] bytes = await Download(payload, cancellationToken);
         string destination = Path.Combine(outputDirectory, "win-x64", "vcruntime");
-        Directory.CreateDirectory(destination);
+        await fileUtil.CreateDirectory(destination, cancellationToken: cancellationToken);
         using var stream = new MemoryStream(bytes, writable: false);
         using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
         ZipArchiveEntry[] entries = archive.Entries.Where(entry => Regex.IsMatch(entry.FullName,
@@ -54,18 +56,18 @@ public sealed class FileOperationsUtil(HttpClient client, IConfiguration configu
             if (entry.Length == 0)
                 throw new InvalidDataException($"The runtime DLL {entry.Name} is empty.");
             await using Stream source = entry.Open();
-            await using FileStream target = File.Create(Path.Combine(destination, entry.Name));
+            await using FileStream target = fileUtil.OpenWrite(Path.Combine(destination, entry.Name));
             await source.CopyToAsync(target, cancellationToken);
         }
 
-        await File.WriteAllTextAsync(Path.Combine(destination, "NOTICE.vcruntime.txt"),
+        await fileUtil.Write(Path.Combine(destination, "NOTICE.vcruntime.txt"),
             "Microsoft Visual C++ Runtime\nCopyright (c) Microsoft Corporation. All rights reserved.\n" +
             "Microsoft DLLs are distributed under Microsoft's terms, not the wrapper's MIT license.\n" +
             "License: https://visualstudio.microsoft.com/license-terms/vs2022-ga-diagnosticbuildtools/\n" +
-            "Redistributable list: https://learn.microsoft.com/visualstudio/releases/2022/redistribution\n", cancellationToken);
-        await File.WriteAllTextAsync(Path.Combine(destination, "SOURCE.txt"),
+            "Redistributable list: https://learn.microsoft.com/visualstudio/releases/2022/redistribution\n", cancellationToken: cancellationToken);
+        await fileUtil.Write(Path.Combine(destination, "SOURCE.txt"),
             $"Version: {version}\nChannel: {channelUrl}\nPackage: {package.GetProperty("id").GetString()}\n" +
-            $"Source: {payload.GetProperty("url").GetString()}\nSHA256: {payload.GetProperty("sha256").GetString()}\n", cancellationToken);
+            $"Source: {payload.GetProperty("url").GetString()}\nSHA256: {payload.GetProperty("sha256").GetString()}\n", cancellationToken: cancellationToken);
         logger.LogInformation("Prepared {Count} Windows x64 CRT libraries, version {Version}, in {Destination}", entries.Length, version, destination);
     }
 

@@ -1,3 +1,5 @@
+using Soenneker.Utils.File.Registrars;
+using Soenneker.Utils.Directory.Registrars;
 using System;
 using System.Net.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -20,6 +22,8 @@ public static class Startup
                 client.DefaultRequestHeaders.UserAgent.ParseAdd("Soenneker.Vcruntime.Runners/1.0");
                 return client;
             })
+            .AddFileUtilAsSingleton()
+            .AddDirectoryUtilAsSingleton()
             .AddSingleton<IFileOperationsUtil, FileOperationsUtil>()
             .AddRunnersManagerAsSingleton();
         return services;
